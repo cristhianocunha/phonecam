@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Usa o celular como webcam (app PhoneCam) pelo USB.
+#   phonecam                         # câmera frontal, 1280x960; Ctrl+C encerra
+#   phonecam --traseira              # câmera traseira
+#   PHONECAM_SIZE=1280x720 phonecam  # 16:9 (padrão 1280x960, 4:3)
+# Opcionais: PHONECAM_DEV, PHONECAM_FLIP, PHONECAM_RETURN_APP (app a reabrir ao encerrar).
+set -u
+
+DEV=${PHONECAM_DEV:-/dev/video10}
+SIZE=${PHONECAM_SIZE:-1280x960}
+FLIP=${PHONECAM_FLIP:-hv}
+RETURN_APP=${PHONECAM_RETURN_APP:-}
+APP=dev.phonecam
+# readlink -f: funciona também por um link em ~/.local/bin.
+CLIENT=$(dirname "$(readlink -f "$0")")/../client/phonecam_client.py
+FRONT=true
+client_pid=""
+
+for arg in "$@"; do
+  case "$arg" in
+    --traseira|--back) FRONT=false ;;
+    --frontal|--front) FRONT=true ;;
+    -h|--help) sed -n '2,6p' "$0"; exit 0 ;;
+    *) echo "opção desconhecida: $arg (use --traseira ou --frontal)" >&2; exit 1 ;;
+  esac
+done
+
+for cmd in adb ffmpeg python3; do
+  command -v "$cmd" >/dev/null || { echo "$cmd não encontrado" >&2; exit 1; }
+done
+[ -f "$CLIENT" ] || { echo "cliente não encontrado em $CLIENT" >&2; exit 1; }
+[ -e "$DEV" ] || { echo "$DEV não existe: carregue o v4l2loopback (veja o README)" >&2; exit 1; }
+adb get-state >/dev/null 2>&1 || { echo "celular não conectado por USB (adb)" >&2; exit 1; }
+adb shell pm path "$APP" >/dev/null 2>&1 || { echo "app PhoneCam não está instalado no celular" >&2; exit 1; }
+
+# Com poucos buffers, o v4l2loopback pode aceitar só 640x480. Nesse caso, usa 640x480
+# para continuar funcionando e mostra como recarregar o módulo.
+max_buffers=$(cat /sys/module/v4l2loopback/parameters/max_buffers 2>/dev/null || echo 0)
+if [ "$max_buffers" -lt 4 ]; then
+  echo "aviso: v4l2loopback com max_buffers < 4; usando 640x480. Para 1280x960, rode antes:" >&2
+  echo "  sudo modprobe -r v4l2loopback && sudo modprobe v4l2loopback devices=1 video_nr=10 card_label=\"PhoneCam\" exclusive_caps=1 max_buffers=4" >&2
+  SIZE=640x480
+fi
+
+# Um cliente só: o app derruba o anterior quando chega um novo, e os dois ficam sem vídeo.
+# O DroidCam, se estiver rodando, também usa o mesmo dispositivo.
+for pid in $(ps -eo pid=,args= | awk '$2 ~ /python3?$/ && $3 ~ /phonecam_client\.py$/ {print $1}'); do
+  echo "==> Encerrando cliente anterior (PID $pid)"
+  kill "$pid" 2>/dev/null
+done
+for pid in $(pgrep -x droidcam-cli); do
+  echo "==> Encerrando o DroidCam (PID $pid)"
+  kill "$pid" 2>/dev/null
+done
+sleep 1
+
+cleanup() {
+  trap - EXIT INT TERM
+  echo
+  echo "==> Encerrando a webcam"
+  [ -n "$client_pid" ] && kill "$client_pid" 2>/dev/null && wait "$client_pid" 2>/dev/null
+  adb shell am force-stop "$APP" >/dev/null 2>&1
+  if [ -n "$RETURN_APP" ] && adb shell pm path "$RETURN_APP" >/dev/null 2>&1; then
+    echo "==> Reabrindo $RETURN_APP"
+    adb shell monkey -p "$RETURN_APP" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+  fi
+}
+trap cleanup EXIT INT TERM
+
+camera=$([ "$FRONT" = true ] && echo frontal || echo traseira)
+echo "==> Abrindo o PhoneCam no celular (câmera $camera)"
+# -S para o app antes, então a transmissão sempre começa limpa com a câmera pedida.
+adb shell am start -S -n "$APP/.MainActivity" --ez autostart true --ez front "$FRONT" >/dev/null 2>&1
+
+# Espera o app escutar na porta 5000 (0x1388) do celular.
+phone_listening() {
+  adb shell cat /proc/net/tcp /proc/net/tcp6 2>/dev/null |
+    awk '$2 ~ /:1388$/ && $4 == "0A" {found = 1} END {exit !found}'
+}
+for _ in $(seq 1 20); do
+  phone_listening && break
+  sleep 0.5
+done
+phone_listening || { echo "o app não iniciou a transmissão (a permissão de câmera foi negada?)" >&2; exit 1; }
+
+echo "==> Pronto: escolha a câmera no Meet/Zoom/OBS (recarregue a página se ela não aparecer). Ctrl+C encerra."
+python3 "$CLIENT" --dev "$DEV" --size "$SIZE" --flip "$FLIP" &
+client_pid=$!
+wait "$client_pid"
