@@ -6,7 +6,7 @@ Câmera de um celular Android como webcam no Linux, por USB (adb), sem o limite 
 - `client/phonecam_client.py`: faz `adb forward`, lê o H.264 com ffmpeg e grava no v4l2loopback (`/dev/video10`).
 - `scripts/phonecam`: comando único que abre o app no celular já transmitindo e roda o cliente.
 
-**Status:** testado num celular com Android 10: câmera frontal em 1280x960, uns 12 fps, atraso baixo, funcionando no Google Meet. O app pede Android 7.0 (API 24) ou mais novo.
+**Status:** testado num celular com Android 10: câmera frontal em 1280x960, até 30 fps com luz razoável, atraso baixo. O app pede Android 7.0 (API 24) ou mais novo.
 
 ## Requisitos no PC
 
@@ -35,14 +35,18 @@ Jeito fácil:
 ```bash
 scripts/phonecam              # câmera frontal, 1280x960
 scripts/phonecam --traseira   # câmera traseira
+scripts/phonecam --fluido     # mais fps com pouca luz, imagem mais escura
+scripts/phonecam --qualidade  # imagem mais clara, fps cai com pouca luz
 PHONECAM_SIZE=1280x720 scripts/phonecam
 ```
 
 O script encerra clientes antigos (e o DroidCam, se estiver rodando), abre o app no celular já transmitindo e roda o cliente. No Ctrl+C, fecha o app no celular. Para usar de qualquer pasta, crie um link: `ln -s "$PWD/scripts/phonecam" ~/.local/bin/phonecam`.
 
+Sem opção, a exposição fica um pouco reduzida (`ev` -6), o bastante para 30 fps com luz razoável. Para outro valor, use `PHONECAM_EV` (-12 a 12 em muitos aparelhos).
+
 Variáveis opcionais: `PHONECAM_DEV` (padrão `/dev/video10`), `PHONECAM_SIZE`, `PHONECAM_FLIP` (padrão `hv`) e `PHONECAM_RETURN_APP` (pacote de um app para reabrir no celular ao encerrar).
 
-O app aceita início pelo adb: `adb shell am start -S -n dev.phonecam/.MainActivity --ez autostart true --ez front true`.
+O app aceita início pelo adb: `adb shell am start -S -n dev.phonecam/.MainActivity --ez autostart true --ez front true`. Também aceita `--ei ev`, `--ei bitrate` e `--es size 1280x720`.
 
 Passo a passo manual:
 
@@ -72,6 +76,8 @@ Para valer depois do boot, coloque essas opções num arquivo em `/etc/modprobe.
 - Saída em `yuv420p`: com `yuyv422` o loopback não entrega frames.
 - `-use_wallclock_as_timestamps 1` e `-fps_mode passthrough`: o H.264 do MediaCodec não tem marcação de tempo, e sem isso o ffmpeg só escreve o primeiro frame.
 - `-flags low_delay -threads 1`: com várias threads, o decodificador segura um frame por thread e o atraso passa de 1 s.
+- `-threads 1` também na saída: sem isso, o codificador `rawvideo` segura um frame.
+- O app envia um delimitador (AUD) depois de cada frame. Sem ele, o decodificador só libera um frame quando o seguinte chega.
 
 ## Limitações conhecidas
 

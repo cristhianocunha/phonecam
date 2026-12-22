@@ -62,7 +62,9 @@ def run_ffmpeg(port, dev, vf):
     # Escreve cada frame assim que ele chega, sem o controle de taxa que descartava frames.
     cmd += ["-fps_mode", "passthrough"]
     # yuv420p (YU12): o v4l2loopback não entrega frames quando o escritor manda yuyv422.
-    cmd += ["-pix_fmt", "yuv420p", "-f", "v4l2", dev]
+    # Uma thread também na saída: o codificador rawvideo usa threads por quadro e
+    # segurava um quadro inteiro antes de gravar.
+    cmd += ["-threads", "1", "-pix_fmt", "yuv420p", "-f", "v4l2", dev]
     return subprocess.Popen(cmd)
 
 

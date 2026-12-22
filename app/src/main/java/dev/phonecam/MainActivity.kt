@@ -22,6 +22,12 @@ class MainActivity : Activity() {
         //   adb shell am start -S -n dev.phonecam/.MainActivity --ez autostart true --ez front true
         const val EXTRA_AUTOSTART = "autostart"
         const val EXTRA_FRONT = "front"
+
+        // Ajustes opcionais, válidos só para a transmissão iniciada por esse comando:
+        //   --ei ev -12 (passos de exposição)  --ei bitrate 4000000  --es size 1280x720
+        const val EXTRA_EV = "ev"
+        const val EXTRA_BITRATE = "bitrate"
+        const val EXTRA_SIZE = "size"
     }
 
     private lateinit var prefs: SharedPreferences
@@ -80,8 +86,20 @@ class MainActivity : Activity() {
         }
         if (intent.getBooleanExtra(EXTRA_AUTOSTART, false)) {
             intent.removeExtra(EXTRA_AUTOSTART)
+            StreamService.tuning = readTuning(intent)
             askPermissionAndStart()
         }
+    }
+
+    private fun readTuning(intent: Intent): StreamService.Tuning {
+        val size = intent.getStringExtra(EXTRA_SIZE)?.lowercase()?.split("x")?.mapNotNull { it.toIntOrNull() }
+        val default = StreamService.Tuning()
+        return StreamService.Tuning(
+            maxWidth = size?.getOrNull(0) ?: default.maxWidth,
+            maxHeight = size?.getOrNull(1) ?: default.maxHeight,
+            bitrate = intent.getIntExtra(EXTRA_BITRATE, default.bitrate).coerceIn(500_000, 20_000_000),
+            exposureSteps = intent.getIntExtra(EXTRA_EV, default.exposureSteps)
+        )
     }
 
     override fun onResume() {
